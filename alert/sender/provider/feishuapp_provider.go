@@ -20,7 +20,25 @@ var (
 	feishuMessageAPIURL  = "https://open.feishu.cn/open-apis/im/v1/messages"
 	feishuChatSearchURL  = "https://open.feishu.cn/open-apis/im/v1/chats/search"
 	feishuBatchUserIDURL = "https://open.feishu.cn/open-apis/contact/v3/users/batch_get_id"
+
+	larkAppTokenURL    = "https://open.larksuite.com/open-apis/auth/v3/tenant_access_token/internal"
+	larkMessageAPIURL  = "https://open.larksuite.com/open-apis/im/v1/messages"
+	larkChatSearchURL  = "https://open.larksuite.com/open-apis/im/v1/chats/search"
+	larkBatchUserIDURL = "https://open.larksuite.com/open-apis/contact/v3/users/batch_get_id"
 )
+
+// FeishuApp calls the open platform an app was created on: Feishu (open.feishu.cn, the default) or Lark
+// (open.larksuite.com). The two are separate tenants, so an app's credentials only work on its own domain.
+type FeishuApp struct {
+	Domain string // models.FeishuAppDomainFeishu (or empty) or models.FeishuAppDomainLark
+}
+
+func (a FeishuApp) pick(feishu, lark string) string {
+	if a.Domain == models.FeishuAppDomainLark {
+		return lark
+	}
+	return feishu
+}
 
 type FeishuChatItem struct {
 	Avatar      string `json:"avatar"`
@@ -67,6 +85,9 @@ func (p *FeishuAppProvider) Check(config *models.NotifyChannelConfig) error {
 	if strings.TrimSpace(c.AppSecret) == "" {
 		return errors.New("feishu app provider requires app_secret")
 	}
+	if c.Domain != "" && c.Domain != models.FeishuAppDomainFeishu && c.Domain != models.FeishuAppDomainLark {
+		return fmt.Errorf("feishu app provider domain must be %q or %q", models.FeishuAppDomainFeishu, models.FeishuAppDomainLark)
+	}
 	if v := strings.TrimSpace(c.ReceiveIDType); v != "" {
 		if !isFeishuReceiveIDTypeAllowed(strings.ToLower(v)) {
 			return errors.New("feishu app provider receive_id_type must be one of user_id/email/chat_id/open_id/union_id")
@@ -89,7 +110,8 @@ func (p *FeishuAppProvider) Notify(ctx context.Context, req *NotifyRequest) *Not
 		return &NotifyResult{Err: errors.New("feishu app request config cannot be nil")}
 	}
 	appConfig := req.Config.RequestConfig.FeishuAppRequestConfig
-	token, err := GetFeishuTenantAccessToken(ctx, req.HttpClient, appConfig.AppID, appConfig.AppSecret)
+	app := FeishuApp{Domain: appConfig.Domain}
+	token, err := app.TenantAccessToken(ctx, req.HttpClient, appConfig.AppID, appConfig.AppSecret)
 	if err != nil {
 		return &NotifyResult{Target: getNotifyTarget(req.CustomParams, req.Sendtos), Response: "", Err: err}
 	}
@@ -123,7 +145,7 @@ func (p *FeishuAppProvider) Notify(ctx context.Context, req *NotifyRequest) *Not
 		if receiveID == "" {
 			continue
 		}
-		resp, sendErr := SendFeishuCardMessage(ctx, req.HttpClient, token, receiveIDType, receiveID, cardContent)
+		resp, sendErr := app.SendCardMessage(ctx, req.HttpClient, token, receiveIDType, receiveID, cardContent)
 		if sendErr != nil {
 			return &NotifyResult{Target: strings.Join(targets, ","), Response: strings.Join(resps, "; "), Err: sendErr}
 		}
@@ -137,7 +159,7 @@ func (p *FeishuAppProvider) Notify(ctx context.Context, req *NotifyRequest) *Not
 		if chatID == "" {
 			continue
 		}
-		resp, sendErr := SendFeishuCardMessage(ctx, req.HttpClient, token, "chat_id", chatID, cardContent)
+		resp, sendErr := app.SendCardMessage(ctx, req.HttpClient, token, "chat_id", chatID, cardContent)
 		if sendErr != nil {
 			return &NotifyResult{Target: strings.Join(targets, ","), Response: strings.Join(resps, "; "), Err: sendErr}
 		}
@@ -152,11 +174,15 @@ func (p *FeishuAppProvider) Notify(ctx context.Context, req *NotifyRequest) *Not
 }
 
 func GetFeishuTenantAccessToken(ctx context.Context, client *http.Client, appID, appSecret string) (string, error) {
+	return FeishuApp{}.TenantAccessToken(ctx, client, appID, appSecret)
+}
+
+func (a FeishuApp) TenantAccessToken(ctx context.Context, client *http.Client, appID, appSecret string) (string, error) {
 	if client == nil {
 		return "", errors.New("http client not found")
 	}
 	body, _ := json.Marshal(map[string]string{"app_id": appID, "app_secret": appSecret})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, feishuAppTokenURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.pick(feishuAppTokenURL, larkAppTokenURL), bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
@@ -186,6 +212,10 @@ func GetFeishuTenantAccessToken(ctx context.Context, client *http.Client, appID,
 }
 
 func SendFeishuCardMessage(ctx context.Context, client *http.Client, token, receiveIDType, receiveID, content string) (string, error) {
+	return FeishuApp{}.SendCardMessage(ctx, client, token, receiveIDType, receiveID, content)
+}
+
+func (a FeishuApp) SendCardMessage(ctx context.Context, client *http.Client, token, receiveIDType, receiveID, content string) (string, error) {
 	if client == nil {
 		return "", errors.New("http client not found")
 	}
@@ -199,7 +229,7 @@ func SendFeishuCardMessage(ctx context.Context, client *http.Client, token, rece
 		"receive_id": receiveID,
 		"uuid":       fmt.Sprintf("n9e-%d", time.Now().UnixNano()),
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, feishuMessageAPIURL+"?receive_id_type="+url.QueryEscape(receiveIDType), bytes.NewReader(reqBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.pick(feishuMessageAPIURL, larkMessageAPIURL)+"?receive_id_type="+url.QueryEscape(receiveIDType), bytes.NewReader(reqBody))
 	if err != nil {
 		return "", err
 	}
@@ -283,6 +313,10 @@ func renderFeishuCardJSON(req *NotifyRequest, title, content string, elements []
 // SearchFeishuVisibleChats 搜索机器人可见群聊。
 // 对应接口: GET /open-apis/im/v1/chats/search
 func SearchFeishuVisibleChats(ctx context.Context, client *http.Client, token, query string, pageSize int, userIDType, pageToken string) (*FeishuChatSearchResult, error) {
+	return FeishuApp{}.SearchVisibleChats(ctx, client, token, query, pageSize, userIDType, pageToken)
+}
+
+func (a FeishuApp) SearchVisibleChats(ctx context.Context, client *http.Client, token, query string, pageSize int, userIDType, pageToken string) (*FeishuChatSearchResult, error) {
 	if client == nil {
 		return nil, errors.New("http client not found")
 	}
@@ -307,7 +341,7 @@ func SearchFeishuVisibleChats(ctx context.Context, client *http.Client, token, q
 		q.Set("page_token", pageToken)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feishuChatSearchURL+"?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.pick(feishuChatSearchURL, larkChatSearchURL)+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -341,6 +375,10 @@ func SearchFeishuVisibleChats(ctx context.Context, client *http.Client, token, q
 // GetFeishuUserID 通过手机号/邮箱批量查询用户 ID。
 // userIDType 可选 user_id/open_id，默认 open_id。
 func GetFeishuUserID(ctx context.Context, client *http.Client, token string, emails, mobiles []string, includeResigned bool, userIDType string) ([]FeishuUserIDItem, error) {
+	return FeishuApp{}.UserID(ctx, client, token, emails, mobiles, includeResigned, userIDType)
+}
+
+func (a FeishuApp) UserID(ctx context.Context, client *http.Client, token string, emails, mobiles []string, includeResigned bool, userIDType string) ([]FeishuUserIDItem, error) {
 	if client == nil {
 		return nil, errors.New("http client not found")
 	}
@@ -363,7 +401,7 @@ func GetFeishuUserID(ctx context.Context, client *http.Client, token string, ema
 		return nil, err
 	}
 
-	u := feishuBatchUserIDURL + "?user_id_type=" + url.QueryEscape(userIDType)
+	u := a.pick(feishuBatchUserIDURL, larkBatchUserIDURL) + "?user_id_type=" + url.QueryEscape(userIDType)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(reqBody))
 	if err != nil {
 		return nil, err

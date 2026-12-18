@@ -410,10 +410,17 @@ type DingtalkAppRequestConfig struct {
 	RetrySleep int    `json:"retry_sleep"` // 重试等待时间（毫秒）
 }
 
+// Open platform domains of the feishuapp channel. An app only works on the domain it was created on.
+const (
+	FeishuAppDomainFeishu = "feishu" // open.feishu.cn, the default
+	FeishuAppDomainLark   = "lark"   // open.larksuite.com
+)
+
 type FeishuAppRequestConfig struct {
 	AppID         string `json:"app_id"`
 	AppSecret     string `json:"app_secret"`
 	ReceiveIDType string `json:"receive_id_type,omitempty"`
+	Domain        string `json:"domain,omitempty"` // FeishuAppDomainFeishu (or empty) or FeishuAppDomainLark
 	Proxy         string `json:"proxy"`
 	Timeout       int    `json:"timeout"`     // 超时时间（毫秒）
 	RetryTimes    int    `json:"retry_times"` // 重试次数

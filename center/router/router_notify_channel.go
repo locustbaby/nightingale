@@ -60,10 +60,11 @@ func (rt *Router) feishuVisibleChatsGet(c *gin.Context) {
 	client, err := buildNotifyHTTPClientForFeishu(nc, appCfg)
 	ginx.Dangerous(err)
 
-	token, err := provider.GetFeishuTenantAccessToken(context.Background(), client, appCfg.AppID, appCfg.AppSecret)
+	app := provider.FeishuApp{Domain: appCfg.Domain}
+	token, err := app.TenantAccessToken(context.Background(), client, appCfg.AppID, appCfg.AppSecret)
 	ginx.Dangerous(err)
 
-	data, err := provider.SearchFeishuVisibleChats(context.Background(), client, token, query, pageSize, userIDType, pageToken)
+	data, err := app.SearchVisibleChats(context.Background(), client, token, query, pageSize, userIDType, pageToken)
 	ginx.Dangerous(err)
 	ginx.NewRender(c).Data(data, nil)
 }
